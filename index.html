@@ -317,6 +317,10 @@ img,svg{display:block}
 .player-card__tag--host{color:#a16207;display:inline-flex;align-items:center;gap:3px}
 .player-card__tag--host svg{width:10px;height:10px}
 .player-card__tag--me{color:var(--violet)}
+.player-card__kick{width:30px;height:30px;flex-shrink:0;display:grid;place-items:center;border-radius:9px;color:#b089c9;background:rgba(255,255,255,.72);border:1px solid #ece4f8;transition:color .2s,background .2s,border-color .2s,transform .2s}
+.player-card__kick:hover{color:#be123c;background:#fff1f2;border-color:#fecdd3;transform:scale(1.06)}
+.player-card__kick:focus-visible{outline:2px solid rgba(190,18,60,.45);outline-offset:2px}
+.player-card__kick svg{width:14px;height:14px}
 .screen--enter .player-card{animation:fadeUp .45s var(--ease-out) both}
 .invite-slot{display:flex;align-items:center;justify-content:center;gap:8px;min-height:66px;padding:11px 14px;border-radius:18px;border:2px dashed #d9cdf3;background:rgba(255,255,255,.45);color:var(--violet);font-weight:700;font-size:.88rem;transition:background .2s,border-color .2s,transform .2s}
 .invite-slot:hover{background:rgba(255,255,255,.8);border-color:#bda6ee;transform:translateY(-2px)}
@@ -447,6 +451,19 @@ img,svg{display:block}
 .speech-card.is-me .bubble{background:#f0e9ff}
 .bubble--typing{display:flex;align-items:center;gap:4px;min-height:42px;color:#a79ec1;font-size:.78rem;font-weight:500}
 .bubble--typing .waiting-dots i{width:5px;height:5px;background:#a78bfa}
+.bubble--locked{display:flex;align-items:center;gap:6px;min-height:42px;color:#8575a4;font-size:.78rem;font-weight:600;background:repeating-linear-gradient(135deg,#faf7ff 0 9px,#f4eefd 9px 18px)}
+.bubble--locked svg{width:13px;height:13px;flex-shrink:0;color:#a78bfa}
+.desc-deadline{max-width:820px;margin:-6px auto 16px;padding:10px 14px 11px;border-radius:16px;background:rgba(255,255,255,.8);border:1px solid rgba(255,255,255,.95);box-shadow:var(--shadow-soft);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.desc-deadline__row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px}
+.desc-deadline__label{display:flex;align-items:center;gap:6px;font-size:.74rem;font-weight:600;color:var(--muted);min-width:0}
+.desc-deadline__label svg{width:13px;height:13px;color:var(--violet);flex-shrink:0}
+.desc-deadline__time{display:inline-flex;align-items:center;gap:4px;font-size:.76rem;font-weight:700;color:var(--violet-deep);font-variant-numeric:tabular-nums;white-space:nowrap}
+.desc-deadline__time svg{width:13px;height:13px}
+.desc-deadline__time b{font-family:var(--font-head);font-size:.95rem;min-width:1.5ch;text-align:right}
+.desc-deadline__track{display:block;height:5px;border-radius:99px;background:#efe9fa;overflow:hidden}
+.desc-deadline__track i{display:block;height:100%;border-radius:99px;background:var(--grad-fun);transform-origin:left;transition:transform .25s linear}
+.desc-deadline.is-urgent .desc-deadline__label,.desc-deadline.is-urgent .desc-deadline__time{color:var(--danger)}
+.desc-deadline.is-urgent .desc-deadline__track i{background:linear-gradient(90deg,#fb7185,#ef4444)}
 .screen--enter .speech-card{animation:fadeUp .45s var(--ease-out) both}
 .screen--enter .speech-card:nth-child(2){animation-delay:.04s}
 .screen--enter .speech-card:nth-child(3){animation-delay:.08s}
@@ -815,6 +832,7 @@ const AVATAR_GRADIENTS = [
   ['#c084fc', '#9333ea'], ['#2dd4bf', '#0d9488'], ['#f9a8d4', '#be185d'],
   ['#93c5fd', '#2563eb']
 ];
+const DESCRIBE_LIMIT_MS = 30000;
 
 /* ---------- DOM ---------- */
 const appEl = document.getElementById('app');
@@ -829,7 +847,7 @@ const fbState = { db: null, fb: null, ready: false, fatal: '' };
 
 /* ---------- Trạng thái game ---------- */
 const game = {
-  myId: sessionStorage.getItem('spy-id') || genId(),
+  myId: localStorage.getItem('spy-id') || sessionStorage.getItem('spy-id') || genId(),
   roomRef: null,
   state: null,
   busy: false,
@@ -838,10 +856,13 @@ const game = {
     lastPhase: null,
     flipped: false,
     descDraft: '',
-    name: localStorage.getItem('spy-name') || sessionStorage.getItem('spy-name') || '',
-    lastConfetti: ''
+    name: sessionStorage.getItem('spy-name') || localStorage.getItem('spy-name') || '',
+    lastConfetti: '',
+    descTicker: null,
+    descTimeoutBusy: false
   }
 };
+localStorage.setItem('spy-id', game.myId);
 sessionStorage.setItem('spy-id', game.myId);
 
 /* ---------- Tiện ích ---------- */
@@ -934,6 +955,7 @@ function render() {
     ? `Phòng ${game.state.code} • Ai Là Gián Điệp?`
     : 'Ai Là Gián Điệp? — Game suy luận cho hội bạn';
   syncChrome();
+  if (!game.state || game.state.phase !== 'describe') stopDescribeTicker();
 
   if (fbState.fatal) { renderFatal(); return; }
   if (!fbState.ready) { appEl.innerHTML = loadingTpl(); return; }
@@ -1233,11 +1255,13 @@ function persistSession(code, name) {
   game.ui.name = n;
   localStorage.setItem('spy-name', n);
   sessionStorage.setItem('spy-name', n);
+  localStorage.setItem('spy-room', code);
   sessionStorage.setItem('spy-room', code);
   try { history.replaceState(null, '', `${location.pathname}?room=${code}`); } catch (e) { /* bỏ qua */ }
 }
 
 function clearRoomSession() {
+  localStorage.removeItem('spy-room');
   sessionStorage.removeItem('spy-room');
   try { history.replaceState(null, '', location.pathname); } catch (e) { /* bỏ qua */ }
 }
@@ -1293,6 +1317,12 @@ async function joinRoom(code, name, opts = {}) {
       throw e;
     }
     const val = snap.val();
+    if (val.kicked && val.kicked[game.myId]) {
+      const e = new Error('Bạn đã bị chủ phòng mời ra khỏi phòng này.');
+      e.field = 'code';
+      e.kicked = true;
+      throw e;
+    }
     if (val.phase !== 'lobby') {
       const e = new Error('Ván chơi đã bắt đầu, bạn không thể vào lúc này.');
       e.field = 'code';
@@ -1335,12 +1365,42 @@ async function joinRoom(code, name, opts = {}) {
   }
 }
 
+async function kickPlayer(targetId) {
+  const s = game.state;
+  if (!s) throw new Error('Phòng không còn tồn tại.');
+  if (s.hostId !== game.myId) throw new Error('Chỉ chủ phòng mới có quyền mời người ra.');
+  if (s.phase !== 'lobby') throw new Error('Chỉ có thể mời người ra khi đang ở phòng chờ.');
+  const target = s.players && s.players[targetId];
+  if (!target) throw new Error('Người chơi này không còn trong phòng.');
+  if (targetId === game.myId) throw new Error('Bạn không thể tự mời mình ra.');
+
+  const res = await fbState.fb.runTransaction(roomRefByCode(s.code), (cur) => {
+    if (!cur || cur.phase !== 'lobby' || cur.hostId !== game.myId) return undefined;
+    if (!cur.players || !cur.players[targetId]) return undefined;
+    const players = { ...cur.players };
+    delete players[targetId];
+    const kicked = { ...(cur.kicked || {}) };
+    kicked[targetId] = Date.now();
+    return { ...cur, players, kicked, _t: Date.now() };
+  });
+
+  if (!res || !res.committed) throw new Error('Không mời được người này ra. Thử lại nhé.');
+  toast(`Đã mời ${target.name} ra khỏi phòng.`, 'success');
+  sfx('pop');
+  vibrate(14);
+  return true;
+}
+
 function listenRoom() {
   if (!game.roomRef) return;
   fbState.fb.onValue(game.roomRef, (snap) => {
     const val = snap.val();
     if (!val) {
       if (!game.leaving) handleRoomGone();
+      return;
+    }
+    if (!val.players || !val.players[game.myId]) {
+      if (!game.leaving) handleRemoved(!!(val.kicked && val.kicked[game.myId]));
       return;
     }
     game.state = val;
@@ -1362,6 +1422,7 @@ function stopListen() {
 function handleRoomGone() {
   if (game.leaving) return;
   stopListen();
+  stopDescribeTicker();
   game.state = null;
   game.ui.lastPhase = null;
   clearRoomSession();
@@ -1369,14 +1430,30 @@ function handleRoomGone() {
   toast('Phòng đã đóng hoặc không còn tồn tại.', 'info');
 }
 
+function handleRemoved(kicked) {
+  if (game.leaving) return;
+  stopListen();
+  stopDescribeTicker();
+  game.state = null;
+  game.roomRef = null;
+  game.ui.lastPhase = null;
+  game.ui.flipped = false;
+  game.ui.descDraft = '';
+  clearRoomSession();
+  render();
+  toast(kicked ? 'Bạn đã bị chủ phòng mời ra khỏi phòng.' : 'Bạn không còn trong phòng này.', kicked ? 'error' : 'info');
+  if (kicked) sfx('error');
+}
+
 async function restoreSession() {
   /* Nếu mở link mời của phòng khác thì bỏ phiên cũ, ưu tiên mã trên URL */
   const urlRoom = (new URLSearchParams(location.search).get('room') || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const storedRoom = sessionStorage.getItem('spy-room');
+  const storedRoom = localStorage.getItem('spy-room') || sessionStorage.getItem('spy-room');
   if (urlRoom && storedRoom && urlRoom !== storedRoom.toUpperCase()) {
+    localStorage.removeItem('spy-room');
     sessionStorage.removeItem('spy-room');
   }
-  const code = sessionStorage.getItem('spy-room');
+  const code = localStorage.getItem('spy-room') || sessionStorage.getItem('spy-room');
   const name = sessionStorage.getItem('spy-name') || game.ui.name;
   if (!code) { render(); return; }
   try {
@@ -1384,9 +1461,15 @@ async function restoreSession() {
     const snap = await fbState.fb.get(roomRef);
     if (!snap.exists()) throw new Error('gone');
     const val = snap.val();
+    if (val.kicked && val.kicked[game.myId]) {
+      const e = new Error('Bạn đã bị chủ phòng mời ra khỏi phòng này.');
+      e.kicked = true;
+      throw e;
+    }
     if (val.players && val.players[game.myId]) {
       game.roomRef = roomRef;
       game.state = val;
+      try { history.replaceState(null, '', `${location.pathname}?room=${code}`); } catch (e) { /* bỏ qua */ }
       listenRoom();
       render();
       return;
@@ -1397,11 +1480,25 @@ async function restoreSession() {
     }
     throw new Error('unavailable');
   } catch (err) {
-    sessionStorage.removeItem('spy-room');
+    const kicked = !!(err && err.kicked);
+    const forget = kicked || !!(err && (
+      err.message === 'gone' ||
+      err.message === 'unavailable' ||
+      err.field === 'code' ||
+      err.field === 'name'
+    ));
+    if (forget) {
+      localStorage.removeItem('spy-room');
+      sessionStorage.removeItem('spy-room');
+    }
     game.state = null;
     game.roomRef = null;
     game.ui.lastPhase = null;
     render();
+    if (kicked) {
+      toast('Bạn đã bị chủ phòng mời ra khỏi phòng này.', 'error');
+      sfx('error');
+    }
   }
 }
 
@@ -1411,6 +1508,7 @@ async function leaveRoom() {
   const state = game.state;
   const code = state ? state.code : '';
   stopListen();
+  stopDescribeTicker();
 
   try {
     if (state && code && fbState.db) {
@@ -1502,6 +1600,7 @@ function renderLobby() {
               ${id === game.myId ? '<span class="player-card__tag player-card__tag--me">Bạn</span>' : ''}
             </span>
           </div>
+          ${isHost && id !== game.myId ? `<button class="player-card__kick" type="button" data-kick="${esc(id)}" aria-label="Mời ${esc(p.name)} ra khỏi phòng" title="Mời ra khỏi phòng">${icon('x')}</button>` : ''}
         </div>`).join('')}
         ${total < 15 ? `<button class="invite-slot" id="btn-invite" type="button">${icon('users')} Mời thêm bạn</button>` : ''}
       </div>
@@ -1563,6 +1662,38 @@ function bindLobby() {
       }
     };
   }
+
+  document.querySelectorAll('.player-card__kick').forEach(btn => {
+    btn.onclick = async () => {
+      const targetId = btn.dataset.kick;
+      const live = game.state;
+      const target = live && live.players ? live.players[targetId] : null;
+      if (!targetId || !target) return;
+      const ok = await confirmDialog({
+        icon: '🚪',
+        tone: 'danger',
+        title: 'Mời ra khỏi phòng?',
+        message: `<b>${esc(target.name)}</b> sẽ bị đưa về màn hình chính và không thể vào lại phòng này. Bạn chắc chứ?`,
+        confirmText: 'Mời ra',
+        cancelText: 'Giữ lại'
+      });
+      if (!ok) return;
+      const old = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
+      sfx('click');
+      try {
+        await kickPlayer(targetId);
+      } catch (err) {
+        toast(err.message || 'Không mời được người này ra. Thử lại nhé.', 'error');
+        sfx('error');
+        if (btn.isConnected) {
+          btn.innerHTML = old;
+          btn.disabled = false;
+        }
+      }
+    };
+  });
 }
 
 async function startGame() {
@@ -1600,6 +1731,7 @@ async function startGame() {
     players: newPlayers,
     eliminated: null,
     winner: null,
+    descAt: null,
     _t: Date.now()
   });
   sfx('success');
@@ -1738,14 +1870,72 @@ function bindReveal() {
 }
 
 /* ---------- DESCRIBE ---------- */
+function ensureDescribeDeadline() {
+  const s = game.state;
+  if (!s || s.phase !== 'describe' || s.descAt) return;
+  const deadline = Date.now() + DESCRIBE_LIMIT_MS;
+  fbState.fb.runTransaction(fbState.fb.ref(fbState.db, `spy_rooms/${s.code}/descAt`), (cur) => (cur == null ? deadline : undefined))
+    .catch(err => console.warn('desc deadline', err));
+}
+
+function stopDescribeTicker() {
+  if (game.ui.descTicker) {
+    clearInterval(game.ui.descTicker);
+    game.ui.descTicker = null;
+  }
+}
+
+function timeoutDescribe() {
+  const s = game.state;
+  if (!s || s.phase !== 'describe') return;
+  if (!s.descAt || Date.now() < Number(s.descAt)) return;
+  if (game.ui.descTimeoutBusy) return;
+  game.ui.descTimeoutBusy = true;
+  const code = s.code;
+  const round = s.round;
+  fbState.fb.runTransaction(roomRefByCode(code), (cur) => {
+    if (!cur || cur.phase !== 'describe' || cur.round !== round) return undefined;
+    if (!cur.descAt || Date.now() < Number(cur.descAt)) return undefined;
+    return { ...cur, phase: 'vote', descAt: null, _t: Date.now() };
+  }).catch(err => console.warn('describe timeout', err))
+    .finally(() => { game.ui.descTimeoutBusy = false; });
+}
+
+function tickDescribeTimer() {
+  const s = game.state;
+  if (!s || s.phase !== 'describe') { stopDescribeTicker(); return; }
+  const wrap = document.getElementById('desc-deadline');
+  const num = document.getElementById('desc-timer');
+  const fill = document.getElementById('desc-timer-fill');
+  if (!wrap || !num || !fill) return;
+  const deadline = Number(s.descAt) || 0;
+  if (!deadline) { ensureDescribeDeadline(); return; }
+  const remainMs = Math.max(0, deadline - Date.now());
+  num.textContent = String(Math.ceil(remainMs / 1000));
+  fill.style.transform = `scaleX(${Math.max(0, Math.min(1, remainMs / DESCRIBE_LIMIT_MS))})`;
+  wrap.classList.toggle('is-urgent', remainMs <= 10000);
+  if (remainMs <= 0) timeoutDescribe();
+}
+
+function startDescribeTicker() {
+  const s = game.state;
+  if (!s || s.phase !== 'describe') { stopDescribeTicker(); return; }
+  if (!game.ui.descTicker) game.ui.descTicker = setInterval(tickDescribeTimer, 250);
+  tickDescribeTimer();
+}
+
 function renderDescribe() {
   const s = game.state;
   const me = s.players[game.myId];
   if (!me) return;
+  ensureDescribeDeadline();
   const aliveEntries = Object.entries(s.players).filter(([, p]) => p.alive);
   const described = aliveEntries.filter(([, p]) => p.desc).length;
   const sorted = [...aliveEntries].sort((a, b) => (b[0] === game.myId) - (a[0] === game.myId));
   const canDescribe = me.alive && !me.desc;
+  const remainMs = Math.max(0, (Number(s.descAt) || Date.now() + DESCRIBE_LIMIT_MS) - Date.now());
+  const remainSec = Math.ceil(remainMs / 1000);
+  const ratio = Math.max(0, Math.min(1, remainMs / DESCRIBE_LIMIT_MS));
 
   setScreen('describe', `<section class="screen game">
     ${gameHud({
@@ -1755,6 +1945,14 @@ function renderDescribe() {
       countLabel: `<b>${described}</b>/${aliveEntries.length} đã mô tả`,
       ratio: aliveEntries.length ? described / aliveEntries.length : 0
     })}
+
+    <div class="desc-deadline ${remainMs <= 10000 ? 'is-urgent' : ''}" id="desc-deadline">
+      <div class="desc-deadline__row">
+        <span class="desc-deadline__label">${icon('lock')} Mô tả được giấu kín tới khi cả phòng gửi xong</span>
+        <span class="desc-deadline__time" role="timer" aria-label="Thời gian mô tả còn lại">${icon('clock')} <b id="desc-timer">${remainSec}</b>s</span>
+      </div>
+      <span class="desc-deadline__track" aria-hidden="true"><i id="desc-timer-fill" style="transform:scaleX(${ratio})"></i></span>
+    </div>
 
     ${!me.alive ? `<div class="spectator-banner">${icon('ghost')} Bạn đã bị loại. Ngồi xem kịch hay và chờ ván sau nhé!</div>` : ''}
 
@@ -1767,7 +1965,7 @@ function renderDescribe() {
     ${canDescribe ? `<div class="my-turn">
       <div class="my-turn__head">
         <span class="my-turn__title">${icon('chat')} Lượt mô tả của bạn</span>
-        <span class="my-turn__tip">Đừng nói quá rõ nhé 😉</span>
+        <span class="my-turn__tip">Tối đa 30 giây · Đừng nói quá rõ nhé 😉</span>
       </div>
       <form class="desc-form" id="desc-form" autocomplete="off" novalidate>
         <input class="input desc-form__input" id="inp-desc" type="text" maxlength="50"
@@ -1784,7 +1982,7 @@ function renderDescribe() {
       ${sorted.map(([id, p], i) => {
         const isMe = id === game.myId;
         let body;
-        if (p.desc) body = `<div class="bubble">“${esc(p.desc)}”</div>`;
+        if (p.desc) body = `<div class="bubble bubble--locked">${icon('lock')} ${isMe ? 'Bạn đã gửi mô tả' : 'Đã gửi mô tả'} · chờ mọi người</div>`;
         else if (isMe) body = `<div class="bubble bubble--typing"><span class="waiting-dots"><i></i><i></i><i></i></span> Bạn chưa mô tả...</div>`;
         else body = `<div class="bubble bubble--typing"><span class="waiting-dots"><i></i><i></i><i></i></span> Đang suy nghĩ...</div>`;
         return `<article class="speech-card ${isMe ? 'is-me' : ''} ${!p.desc ? 'is-pending' : ''}" style="animation-delay:${Math.min(i, 7) * 45}ms">
@@ -1799,6 +1997,7 @@ function renderDescribe() {
   </section>`);
 
   bindDescribe(canDescribe);
+  startDescribeTicker();
 }
 
 function bindDescribe(canDescribe) {
@@ -1885,7 +2084,7 @@ function renderVote() {
             ${avatarHTML(p.name, { crown: id === s.hostId })}
             <span class="vote-card__name"><span>${esc(p.name)}</span>${isMe ? '<span class="vote-card__you">Bạn</span>' : ''}</span>
           </div>
-          <div class="vote-card__desc">${p.desc ? `“${esc(p.desc)}”` : 'Không mô tả'}</div>
+          <div class="vote-card__desc">${p.desc ? `“${esc(p.desc)}”` : 'Chưa kịp mô tả'}</div>
           <div class="vote-card__action">${action}</div>
         </article>`;
       }).join('')}
@@ -2019,6 +2218,7 @@ function bindResult(winner) {
           round: s.round + 1,
           players: newPlayers,
           eliminated: null,
+          descAt: Date.now() + DESCRIBE_LIMIT_MS,
           _t: Date.now()
         });
       }
@@ -2101,6 +2301,8 @@ function bindEnd() {
         eliminated: null,
         winner: null,
         category: '',
+        descAt: null,
+        kicked: null,
         _t: Date.now()
       });
     } catch (err) {
@@ -2128,12 +2330,13 @@ function maybeAdvance() {
   if (s.phase === 'reveal') {
     const alive = Object.values(s.players).filter(p => p.alive);
     if (alive.length && alive.every(p => p.ready)) {
-      advancePhase({ phase: 'describe' });
+      advancePhase({ phase: 'describe', descAt: Date.now() + DESCRIBE_LIMIT_MS });
     }
   } else if (s.phase === 'describe') {
     const alive = Object.values(s.players).filter(p => p.alive);
-    if (alive.length && alive.every(p => p.desc)) {
-      advancePhase({ phase: 'vote' });
+    const expired = s.descAt && Date.now() >= Number(s.descAt);
+    if (alive.length && (expired || alive.every(p => p.desc))) {
+      advancePhase({ phase: 'vote', descAt: null });
     }
   } else if (s.phase === 'vote') {
     const alive = Object.values(s.players).filter(p => p.alive);
